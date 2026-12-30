@@ -406,6 +406,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .rc-badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
 .rc-badge.ok{background:#dcfce7;color:#15803d}
 .rc-badge.warn{background:#fee2e2;color:#b91c1c}
+.rc-badge.sap{background:#dbeafe;color:#1d4ed8}
+.rc-badge.wh{background:#fef3c7;color:#92400e}
 .rc-kpi-diff-ok{background:#eef9f1;border-color:#bce3c9}.rc-kpi-diff-ok .kpi-sub-lbl,.rc-kpi-diff-ok .kpi-sub-val{color:#07532F}
 .rc-kpi-diff-bad{background:#fef2f2;border-color:#fecaca}.rc-kpi-diff-bad .kpi-sub-lbl,.rc-kpi-diff-bad .kpi-sub-val{color:#C00000}
 .recon-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
@@ -416,6 +418,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .recon-split tfoot td{background:#f1f5f9;font-weight:700;color:#101827}
 .recon-note{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:9px;padding:8px 12px;font-size:12.5px;margin-bottom:14px}
 @media(max-width:1100px){.recon-split{grid-template-columns:1fr}}
+
+.rc-exp-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;min-height:24px;padding:0;margin-right:7px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:#17365D;font-size:12px;line-height:1;vertical-align:middle;cursor:pointer}
+.rc-exp-btn:hover{background:#e2e8f0;filter:none}
+.rc-exp-btn.open{background:#13785b;border-color:#13785b;color:#fff}
+.rc-subrow td.rc-subcell{padding:10px 14px 14px;background:#f4f8f7;border-top:none}
+.rc-subbox{background:#fff;border:1px solid #b8cfc7;border-left:4px solid #13785b;border-radius:10px;padding:10px 12px;box-shadow:0 2px 8px rgba(15,23,42,.05)}
+.rc-subhead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12.5px;color:#334155}
+.rc-subhead strong{color:#17365D}
+.rc-subbox .wrap{margin:4px 0 0;max-height:360px}
+.rc-subbox .recon-table th,.rc-subbox .recon-table td{padding:6px 8px;font-size:12px}
+.rc-exp-actions{display:flex;gap:6px;flex-wrap:wrap}
+.rc-exp-actions button{min-height:32px;padding:5px 11px;font-size:12px}
+@media print{.rc-exp-btn,.rc-exp-actions{display:none!important}}
+
 @media print{.recon-subnav,.recon-controls{display:none!important}}
 
 
@@ -509,7 +525,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
         <div class="f-item"><span class="f-lbl">Customer</span><div id="rg"></div></div>
         <div class="f-item"><span class="f-lbl">Year</span><div id="ry"></div></div>
         <div class="f-item"><span class="f-lbl">Month</span><div id="rm"></div></div>
-        <div class="f-item"><span class="f-lbl">Reconciliation status</span><select id="rStatus" aria-label="Reconciliation status"><option value="all">All rows</option><option value="diff">Variances only (≠ 0)</option><option value="match">Matched only (= 0)</option></select></div>
+        <div class="f-item"><span class="f-lbl">Reconciliation status</span><div id="rs"></div></div>
       </div>
       <div class="recon-controls">
         <label class="control" style="cursor:pointer;font-weight:600"><input type="checkbox" id="reconCutoff" checked> Apply Helper Table Starting Date cutoff</label>
@@ -521,6 +537,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
         <button type="button" data-rview="month">Month-wise (Timeline)</button>
         <button type="button" data-rview="party_year">Party × Year</button>
         <button type="button" data-rview="party_month">Party × Month</button>
+        <button type="button" data-rview="igp">IGP-wise</button>
         <button type="button" data-rview="entries">Source Entries (SAP vs WH)</button>
       </div>
       <div id="reconContent"></div>
@@ -574,10 +591,12 @@ const num = x => { if (x === '' || x == null || typeof x === 'boolean') return 0
 const numOrNull = x => { if (x === '' || x == null || typeof x === 'boolean') return null; const n = Number(String(x).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
 const cleanCode = x => { const s = String(x ?? '').trim().toUpperCase(); return s === '' ? null : s; };
 const cleanStr = x => String(x ?? '').trim();
+const cleanIgp = x => { if (x == null || x === '') return ''; const n = Number(String(x).replace(/,/g, '').trim()); if (Number.isFinite(n) && String(x).trim() !== '') return String(Math.round(n)); return String(x).trim(); };
 const sortStr = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const titleCase = s => String(s ?? '').toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, p, c) => p + c.toUpperCase());
 
-let data = null, drill = null, active = 'summary', rawAudit = null, allowedTabs = allTabs, reconView = 'party', reconSearch = '';
+const reconAllStatuses = ['Matched', 'Qty Diff', 'SAP Only', 'WH Only'];
+let data = null, drill = null, active = 'summary', rawAudit = null, allowedTabs = allTabs, reconView = 'party', reconSearch = '', reconIgpSearch = '', reconExpanded = new Set();
 
 /* Multi-select dropdown component */
 const msStore = new Map();
@@ -651,6 +670,70 @@ function msInit(id, items, selected, allLabel, onChange) {
 }
 function msGet(id) { return msStore.get(id)?.sel || []; }
 function msSet(id, vals) { const st = msStore.get(id); if (!st) return; st.sel = msNormalize(vals, st.map); msRender(id); }
+
+
+/* Checkbox Status Slicer (all statuses checked by default so user can 1-click uncheck Matched) */
+let reconSelStatuses = [...reconAllStatuses];
+function rsLabel() {
+  if (reconSelStatuses.length === reconAllStatuses.length) return 'All statuses';
+  if (!reconSelStatuses.length) return 'None selected';
+  if (reconSelStatuses.length === reconAllStatuses.length - 1) {
+    const missing = reconAllStatuses.find(s => !reconSelStatuses.includes(s));
+    return 'All except ' + missing;
+  }
+  return reconSelStatuses.length <= 2 ? reconSelStatuses.join(', ') : reconSelStatuses.slice(0, 2).join(', ') + ' +' + (reconSelStatuses.length - 2);
+}
+function rsRender() {
+  const el = $('rs');
+  if (!el) return;
+  const lbl = rsLabel();
+  const btnTxt = el.querySelector('.ms-text');
+  if (btnTxt) btnTxt.textContent = lbl;
+  el.querySelector('.ms-btn')?.setAttribute('title', lbl);
+  const list = el.querySelector('.ms-list');
+  if (!list) return;
+  const allChk = reconSelStatuses.length === reconAllStatuses.length;
+  let html = '<label class="ms-opt ms-all"><input type="checkbox" data-rs-all ' + (allChk ? 'checked' : '') + '><span>All statuses</span></label>';
+  for (const s of reconAllStatuses) {
+    const chk = reconSelStatuses.includes(s) ? 'checked' : '';
+    html += '<label class="ms-opt"><input type="checkbox" value="' + esc(s) + '" ' + chk + '><span>' + esc(s) + '</span></label>';
+  }
+  list.innerHTML = html;
+  list.querySelector('[data-rs-all]').onchange = e => {
+    reconSelStatuses = e.target.checked ? [...reconAllStatuses] : [];
+    rsRender();
+    if (data) renderRecon();
+  };
+  list.querySelectorAll('input[value]').forEach(inp => {
+    inp.onchange = () => {
+      const v = inp.value;
+      if (inp.checked) { if (!reconSelStatuses.includes(v)) reconSelStatuses.push(v); }
+      else { reconSelStatuses = reconSelStatuses.filter(x => x !== v); }
+      rsRender();
+      if (data) renderRecon();
+    };
+  });
+}
+function rsInit(selected) {
+  reconSelStatuses = Array.isArray(selected) ? selected.filter(s => reconAllStatuses.includes(s)) : [...reconAllStatuses];
+  const el = $('rs');
+  if (!el) return;
+  el.className = 'ms';
+  el.innerHTML = '<button type="button" class="ms-btn"><span class="ms-text"></span><span class="ms-caret">▼</span></button><div class="ms-menu" id="rs-menu"><div class="ms-list"></div></div>';
+  const toggle = el.querySelector('.ms-btn');
+  toggle.setAttribute('aria-label', 'Reconciliation status');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', 'rs-menu');
+  toggle.onclick = e => {
+    e.stopPropagation();
+    const wasOpen = el.classList.contains('open');
+    document.querySelectorAll('.ms.open').forEach(o => o.classList.remove('open'));
+    if (!wasOpen) el.classList.add('open');
+  };
+  rsRender();
+}
+function rsGet() { return [...reconSelStatuses]; }
+function rsSet(vals) { reconSelStatuses = Array.isArray(vals) ? vals.filter(s => reconAllStatuses.includes(s)) : [...reconAllStatuses]; rsRender(); }
 
 /* KPI cards */
 function kpiCardsHtml(totals, mode) {
@@ -836,6 +919,7 @@ function processWorkbook(wb) {
     const delNo = numOrNull(row['Delivery No']);
     if (restrictedCards.has(cc) && (delNo === null || !dnIds.has(delNo))) continue;
     const desc = String(row['Item Description'] ?? '').toLowerCase();
+    if (desc.includes('ends')) continue;
     const cat = desc.includes('17 lay') ? '17 Layers' : desc.includes('18 lay') ? '18 Layers' : desc.includes('20 lay') ? '20 Layers' : '17 Layers';
     const q = num(row['Net Dispatch Qty']), dPal = q / pDiv[cat], dLp = match.Group === 'Mehran Bottlers (Pvt) Ltd.' ? 0 : (q / lpDiv[cat]);
     dRows.push({
@@ -849,16 +933,16 @@ function processWorkbook(wb) {
     });
   }
 
-  const excludedRecDesc = new Set(['Ends Wooden Pallets', 'Ends Wooden Pallets Reuseable', 'Ends Wooden/Plastic Pallets Reuseable']);
   const rRaw = readSheet(wb, 'Recieved', ['GRPO#','Posting Date','Vendor Code','Vendor Name','Item Code','Item Description','GRPO Qty','GRQty'], ['IGP NO','IGP DATE','GR#','Return Date']);
   const rRows = [];
   for (const row of rRaw) {
     const dt = parseExcelDate(row['Posting Date']), vc = cleanCode(row['Vendor Code']), match = vc ? vendLookup.get(vc) : null;
     if (!dt || !match || dt < match['Starting Date']) continue;
     const desc = titleCase(row['Item Description'] ?? '');
-    if (excludedRecDesc.has(desc)) continue;
+    if (desc.toLowerCase().includes('ends')) continue;
     const netQty = num(row['GRPO Qty']) - num(row['GRQty']);
-    const categ = desc.includes('Pallet') ? 'Pallets' : desc.includes('Top Frame') ? 'Top Frame' : 'Layer Pads';
+    const dl = desc.toLowerCase();
+    const categ = dl.includes('pallet') ? 'Pallets' : dl.includes('top frame') ? 'Top Frame' : 'Layer Pads';
     rRows.push({
       'GRPO#': row['GRPO#'], 'Posting Date': dt, 'Vendor Code': vc, 'Vendor Name': cleanStr(row['Vendor Name']),
       'Item Code': row['Item Code'], 'Item Description': desc, 'GRPO Qty': num(row['GRPO Qty']), 'GRQty': num(row['GRQty']),
@@ -868,7 +952,7 @@ function processWorkbook(wb) {
     });
   }
 
-  const wRaw = readSheet(wb, 'Recieving Data', ['Customer SAP ID','Customer','Reecieving Date','Rejected Pallets','Rejected Top Frame','RejectedLayerpads'], ['Pallets-R','Top Frame-R','Layerpads-R','PABC IGP #','Customer GP #']);
+  const wRaw = readSheet(wb, 'Recieving Data', ['Customer SAP ID','Customer','Reecieving Date','Rejected Pallets','Rejected Top Frame','RejectedLayerpads'], ['Pallets-R','Top Frame-R','Layerpads-R','Plastic-Layersheet','PABC IGP #','Customer GP #']);
   const wRows = [];
   for (const row of wRaw) {
     const dt = parseExcelDate(row['Reecieving Date']), cid = cleanCode(row['Customer SAP ID']), match = cid ? custLookup.get(cid) : null;
@@ -974,7 +1058,7 @@ function processWorkbook(wb) {
     sapReconEntries.push({
       g: match.Group, dt, m: dt.slice(0, 7), b: b ? 1 : 0,
       grpo: row['GRPO#'] ?? '', vc, vn: cleanStr(row['Vendor Name']),
-      igp: row['IGP NO'] ?? '', desc: descRaw, cat: catName, qty: actualQty
+      igp: cleanIgp(row['IGP NO']), desc: descRaw, cat: catName, qty: actualQty
     });
   }
 
@@ -985,15 +1069,15 @@ function processWorkbook(wb) {
     if (!dt || !match) { reconUnmappedWh++; continue; }
     const pR = num(row['Pallets-R']), pRej = num(row['Rejected Pallets']);
     const tfR = num(row['Top Frame-R']), tfRej = num(row['Rejected Top Frame']);
-    const lpR = num(row['Layerpads-R']), lpRej = num(row['RejectedLayerpads']);
-    const pTot = pR + pRej, tfTot = tfR + tfRej, lpTot = lpR + lpRej;
+    const lpR = num(row['Layerpads-R']), lpRej = num(row['RejectedLayerpads']), lpPl = num(row['Plastic-Layersheet']);
+    const pTot = pR + pRej, tfTot = tfR + tfRej, lpTot = lpR + lpRej + lpPl;
     const b = dt < match['Starting Date'];
     const bucket = getReconBucket(match.Group, dt.slice(0, 7), b);
     bucket.w[0] += pTot; bucket.w[1] += tfTot; bucket.w[2] += lpTot;
     whReconEntries.push({
       g: match.Group, dt, m: dt.slice(0, 7), b: b ? 1 : 0,
-      cid, cn: cleanStr(row.Customer), igp: row['PABC IGP #'] ?? '', gp: row['Customer GP #'] ?? '',
-      pR, pRej, p: pTot, tfR, tfRej, tf: tfTot, lpR, lpRej, lp: lpTot
+      cid, cn: cleanStr(row.Customer), igp: cleanIgp(row['PABC IGP #']), gp: cleanIgp(row['Customer GP #']),
+      pR, pRej, p: pTot, tfR, tfRej, tf: tfTot, lpR, lpRej, lpPl, lp: lpTot
     });
   }
 
@@ -1062,6 +1146,8 @@ function init() {
   msInit('rg', gs, [], 'All Customers', renderRecon);
   msInit('ry', rYears.map(x => [x, x]), [], 'All years', renderRecon);
   msInit('rm', ms, [], 'All months', renderRecon);
+  rsInit(reconAllStatuses);
+  reconExpanded = new Set();
   allowedTabs = Array.isArray(data.tabs) && data.tabs.length ? data.tabs.filter(t => allTabs.includes(t)) : allTabs;
   if (!allowedTabs.length) allowedTabs = allTabs;
   document.querySelectorAll('[data-tab]').forEach(b => { b.hidden = !allowedTabs.includes(b.dataset.tab); });
@@ -1207,7 +1293,13 @@ const reconIsMatched = v => { const d = reconDiffs(v); return Math.round(d[0]) =
 const ymLabel = ym => { const y = ym.slice(0, 4), m = Number(ym.slice(5, 7)); return (monthsShort[m - 1] || ym) + ' ' + y; };
 
 function reconUseCutoff() { return $('reconCutoff')?.checked !== false; }
-function reconStatusFilter() { return $('rStatus')?.value || 'all'; }
+function reconStatusSet() { return new Set(rsGet()); }
+function reconRowStatus(v, inSap, inWh) {
+  if (reconIsMatched(v)) return {status: 'Matched', cls: 'ok', ok: true};
+  if (inSap && inWh) return {status: 'Qty Diff', cls: 'warn', ok: false};
+  if (inSap) return {status: 'SAP Only', cls: 'sap', ok: false};
+  return {status: 'WH Only', cls: 'wh', ok: false};
+}
 
 function reconFilteredRows() {
   if (!data?.recon?.rows) return [];
@@ -1250,16 +1342,20 @@ function reconGroupRecords(rows, mode) {
     if (!rec) { rec = {key: k, label, sub, group, year, month, v: reconZero6()}; map.set(k, rec); }
     rec.v = reconAdd6(rec.v, [r.s[0], r.s[1], r.s[2], r.w[0], r.w[1], r.w[2]]);
   }
-  let list = [...map.values()];
+  let list = [...map.values()].map(r => {
+    const inSap = r.v[0] !== 0 || r.v[1] !== 0 || r.v[2] !== 0;
+    const inWh = r.v[3] !== 0 || r.v[4] !== 0 || r.v[5] !== 0;
+    const st = reconRowStatus(r.v, inSap, inWh);
+    return {...r, status: st.status, statusCls: st.cls, ok: st.ok};
+  });
   if (mode === 'party') list.sort((a, b) => sortStr(a.label, b.label));
   else if (mode === 'year') list.sort((a, b) => sortStr(a.key, b.key));
   else if (mode === 'month') list.sort((a, b) => sortStr(a.key, b.key));
   else if (mode === 'party_year') list.sort((a, b) => sortStr(a.label, b.label) || sortStr(a.year, b.year));
   else list.sort((a, b) => sortStr(a.label, b.label) || sortStr(a.month, b.month));
 
-  const st = reconStatusFilter();
-  if (st === 'diff') list = list.filter(r => !reconIsMatched(r.v));
-  else if (st === 'match') list = list.filter(r => reconIsMatched(r.v));
+  const stSet = reconStatusSet();
+  list = list.filter(r => stSet.has(r.status));
   return list;
 }
 
@@ -1291,6 +1387,132 @@ function diffCell(val) {
   return '<td class="rc-diff ' + cls + '">' + txt + '</td>';
 }
 
+function reconIgpRecords(applySearch = true, scope = null) {
+  const gs = scope?.group ? [scope.group] : msGet('rg');
+  const ys = scope?.ym ? [scope.ym.slice(0, 4)] : msGet('ry');
+  const ms = scope?.ym ? [String(Number(scope.ym.slice(5, 7)))] : msGet('rm');
+  const cut = reconUseCutoff();
+  const gSet = gs.length ? new Set(gs) : null;
+  const ySet = ys.length ? new Set(ys) : null;
+  const mSet = ms.length ? new Set(ms.map(Number)) : null;
+  const map = new Map();
+  const getRec = (g, igpKey) => {
+    const k = g + '|' + igpKey;
+    let rec = map.get(k);
+    if (!rec) {
+      rec = {key: k, group: g, igp: igpKey, sapDates: new Set(), whDates: new Set(), grpos: new Set(), gps: new Set(), v: reconZero6(), inSap: false, inWh: false};
+      map.set(k, rec);
+    }
+    return rec;
+  };
+  for (const e of (data.recon.sapEntries || [])) {
+    if ((cut && e.b) || (gSet && !gSet.has(e.g)) || (ySet && !ySet.has(e.m.slice(0,4))) || (mSet && !mSet.has(Number(e.m.slice(5,7))))) continue;
+    const ik = e.igp || '(No IGP)';
+    const rec = getRec(e.g, ik);
+    rec.inSap = true;
+    if (e.dt) rec.sapDates.add(e.dt);
+    if (e.grpo !== '' && e.grpo != null) rec.grpos.add(String(e.grpo));
+    if (e.cat === 'Pallets') rec.v[0] += e.qty;
+    else if (e.cat === 'Top Frame') rec.v[1] += e.qty;
+    else if (e.cat === 'Layer Pads') rec.v[2] += e.qty;
+  }
+  for (const e of (data.recon.whEntries || [])) {
+    if ((cut && e.b) || (gSet && !gSet.has(e.g)) || (ySet && !ySet.has(e.m.slice(0,4))) || (mSet && !mSet.has(Number(e.m.slice(5,7))))) continue;
+    const ik = e.igp || '(No IGP)';
+    const rec = getRec(e.g, ik);
+    rec.inWh = true;
+    if (e.dt) rec.whDates.add(e.dt);
+    if (e.gp) rec.gps.add(String(e.gp));
+    rec.v[3] += e.p; rec.v[4] += e.tf; rec.v[5] += e.lp;
+  }
+  let list = [...map.values()].map(r => {
+    const sDates = [...r.sapDates].sort(), wDates = [...r.whDates].sort();
+    const st = reconRowStatus(r.v, r.inSap, r.inWh);
+    return {
+      ...r,
+      sapDate: sDates.length ? (sDates.length === 1 ? sDates[0] : sDates[0] + '…') : '—',
+      whDate: wDates.length ? (wDates.length === 1 ? wDates[0] : wDates[0] + '…') : '—',
+      grpoList: [...r.grpos].join(', '),
+      gpList: [...r.gps].join(', '),
+      ok: st.ok, status: st.status, statusCls: st.cls
+    };
+  });
+  list.sort((a, b) => {
+    if (a.igp === '(No IGP)' && b.igp !== '(No IGP)') return 1;
+    if (b.igp === '(No IGP)' && a.igp !== '(No IGP)') return -1;
+    const na = Number(a.igp), nb = Number(b.igp);
+    if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+    return sortStr(a.igp, b.igp) || sortStr(a.group, b.group);
+  });
+  const stSet = reconStatusSet();
+  list = list.filter(r => stSet.has(r.status));
+  if (applySearch && reconIgpSearch.trim()) {
+    const q = reconIgpSearch.trim().toLowerCase();
+    list = list.filter(r =>
+      r.igp.toLowerCase().includes(q) ||
+      r.group.toLowerCase().includes(q) ||
+      r.sapDate.toLowerCase().includes(q) ||
+      r.whDate.toLowerCase().includes(q) ||
+      r.grpoList.toLowerCase().includes(q) ||
+      r.gpList.toLowerCase().includes(q) ||
+      r.status.toLowerCase().includes(q)
+    );
+  }
+  return list;
+}
+
+function reconInlineIgpHtml(rec, colSpan) {
+  const scope = {ym: rec.month, group: rec.group || null};
+  const igps = reconIgpRecords(false, scope);
+  const title = (rec.group ? rec.group + ' · ' : '') + ymLabel(rec.month);
+  const mCnt = igps.filter(x => x.ok).length, vCnt = igps.length - mCnt;
+  const subTot = igps.reduce((a, x) => reconAdd6(a, x.v), reconZero6());
+  const subDiff = reconDiffs(subTot);
+  const rowsHtml = igps.length ? igps.map(x => {
+    const d = reconDiffs(x.v);
+    return '<tr class="rc-click" data-subigp="' + esc(x.igp) + '" data-subgrp="' + esc(x.group) + '" data-subym="' + esc(rec.month) + '">' +
+      '<td style="font-weight:700">' + esc(x.igp) + '</td>' +
+      (!rec.group ? '<td>' + esc(x.group) + '</td>' : '') +
+      '<td>' + esc(x.sapDate) + '</td>' +
+      '<td>' + esc(x.whDate) + '</td>' +
+      '<td class="rc-sap">' + fmt(x.v[0]) + '</td><td class="rc-sap">' + fmt(x.v[1]) + '</td><td class="rc-sap">' + fmt(x.v[2]) + '</td>' +
+      '<td class="rc-wh">' + fmt(x.v[3]) + '</td><td class="rc-wh">' + fmt(x.v[4]) + '</td><td class="rc-wh">' + fmt(x.v[5]) + '</td>' +
+      diffCell(d[0]) + diffCell(d[1]) + diffCell(d[2]) +
+      '<td style="text-align:center"><span class="rc-badge ' + x.statusCls + '">' + esc(x.status) + '</span></td>' +
+    '</tr>';
+  }).join('') : '<tr><td colspan="' + (rec.group ? 13 : 14) + '" class="muted" style="text-align:center;padding:10px">No IGPs match the active status filter in this month.</td></tr>';
+
+  return '<tr class="rc-subrow"><td class="rc-subcell" colspan="' + colSpan + '">' +
+    '<div class="rc-subbox">' +
+      '<div class="rc-subhead"><span><strong>IGP-wise Breakdown · ' + esc(title) + '</strong> (' + fmt(igps.length) + ' IGPs · ' + fmt(mCnt) + ' Matched · ' + fmt(vCnt) + ' Variance)</span><span class="muted">Click any IGP to open SAP vs WH source entries</span></div>' +
+      '<div class="wrap"><table class="recon-table"><thead>' +
+        '<tr>' +
+          '<th rowspan="2" class="rc-h-key">PABC IGP #</th>' +
+          (!rec.group ? '<th rowspan="2" class="rc-h-key">Customer</th>' : '') +
+          '<th rowspan="2" class="rc-h-key">SAP Date</th>' +
+          '<th rowspan="2" class="rc-h-key">WH Date</th>' +
+          '<th colspan="3" class="rc-h-sap">SAP</th>' +
+          '<th colspan="3" class="rc-h-wh">Warehouse</th>' +
+          '<th colspan="3" class="rc-h-diff">Diff (SAP − WH)</th>' +
+          '<th rowspan="2" class="rc-h-stat">Status</th>' +
+        '</tr>' +
+        '<tr>' +
+          '<th class="rc-h-sap-sub">Pallets</th><th class="rc-h-sap-sub">Top Frame</th><th class="rc-h-sap-sub">Layer Pads</th>' +
+          '<th class="rc-h-wh-sub">Pallets</th><th class="rc-h-wh-sub">Top Frame</th><th class="rc-h-wh-sub">Layer Pads</th>' +
+          '<th class="rc-h-diff-sub">Pallets</th><th class="rc-h-diff-sub">Top Frame</th><th class="rc-h-diff-sub">Layer Pads</th>' +
+        '</tr>' +
+      '</thead><tbody>' + rowsHtml + '</tbody><tfoot>' +
+        '<tr><td class="rc-f-key" colspan="' + (rec.group ? 3 : 4) + '">Subtotal (' + fmt(igps.length) + ' IGPs)</td>' +
+          '<td class="rc-sap">' + fmt(subTot[0]) + '</td><td class="rc-sap">' + fmt(subTot[1]) + '</td><td class="rc-sap">' + fmt(subTot[2]) + '</td>' +
+          '<td class="rc-wh">' + fmt(subTot[3]) + '</td><td class="rc-wh">' + fmt(subTot[4]) + '</td><td class="rc-wh">' + fmt(subTot[5]) + '</td>' +
+          '<td class="rc-diff">' + (Math.round(subDiff[0])===0 ? '0' : (subDiff[0]>0?'+':'')+fmt(subDiff[0])) + '</td>' +
+          '<td class="rc-diff">' + (Math.round(subDiff[1])===0 ? '0' : (subDiff[1]>0?'+':'')+fmt(subDiff[1])) + '</td>' +
+          '<td class="rc-diff">' + (Math.round(subDiff[2])===0 ? '0' : (subDiff[2]>0?'+':'')+fmt(subDiff[2])) + '</td>' +
+          '<td class="rc-f-stat">' + (reconIsMatched(subTot) ? 'Matched' : 'Variance') + '</td>' +
+        '</tr>' +
+      '</tfoot></table></div></div></td></tr>';
+}
+
 function renderRecon() {
   if (!data?.recon) {
     $('reconContent').innerHTML = '<div class="card"><p class="muted">Receiving reconciliation data is not available in this report.</p></div>';
@@ -1308,11 +1530,84 @@ function renderRecon() {
   const rows = reconFilteredRows();
   const tot = rows.reduce((acc, r) => reconAdd6(acc, [r.s[0], r.s[1], r.s[2], r.w[0], r.w[1], r.w[2]]), reconZero6());
   const gs = msGet('rg'), ys = msGet('ry'), ms = msGet('rm');
-  const caption = [fmtSel(gs, 'All Customers', x => x, 2), fmtSel([...ys].sort(), 'All years'), fmtSel([...ms].map(Number).sort((a,b)=>a-b), 'All months', v => monthsShort[v - 1])].join(' · ');
+  const caption = [fmtSel(gs, 'All Customers', x => x, 2), fmtSel([...ys].sort(), 'All years'), fmtSel([...ms].map(Number).sort((a,b)=>a-b), 'All months', v => monthsShort[v - 1]), rsLabel()].join(' · ');
 
   let html = reconKpiCardsHtml(tot);
   if (data.recon.checkCat > 0) {
     html += '<div class="recon-note">Note: ' + fmt(data.recon.checkCat) + ' SAP row(s) had an unrecognized Item Description ("Check" category).</div>';
+  }
+
+  if (reconView === 'igp') {
+    const list = reconIgpRecords(true);
+    const listTot = list.reduce((acc, r) => reconAdd6(acc, r.v), reconZero6());
+    const listTotDiff = reconDiffs(listTot);
+    const listTotOk = reconIsMatched(listTot);
+    const matchedCnt = list.filter(r => r.ok).length;
+    const diffCnt = list.length - matchedCnt;
+
+    const bodyHtml = list.length ? list.map((r, idx) => {
+      const d = reconDiffs(r.v);
+      return '<tr class="rc-click" data-igpidx="' + idx + '">' +
+        '<td style="font-weight:700">' + esc(r.igp) + '</td>' +
+        '<td style="font-weight:600">' + esc(r.group) + '</td>' +
+        '<td>' + esc(r.sapDate) + '</td>' +
+        '<td>' + esc(r.whDate) + '</td>' +
+        '<td class="rc-sap">' + fmt(r.v[0]) + '</td><td class="rc-sap">' + fmt(r.v[1]) + '</td><td class="rc-sap">' + fmt(r.v[2]) + '</td>' +
+        '<td class="rc-wh">' + fmt(r.v[3]) + '</td><td class="rc-wh">' + fmt(r.v[4]) + '</td><td class="rc-wh">' + fmt(r.v[5]) + '</td>' +
+        diffCell(d[0]) + diffCell(d[1]) + diffCell(d[2]) +
+        '<td style="text-align:center"><span class="rc-badge ' + r.statusCls + '">' + esc(r.status) + '</span></td>' +
+      '</tr>';
+    }).join('') : '<tr><td colspan="14" class="muted" style="text-align:center;padding:18px">No IGPs match the current filter or search.</td></tr>';
+
+    html += '<div class="card">' +
+      '<div class="bar"><h2 class="heading" style="margin:0;flex:1">IGP-wise Receiving Reconciliation (SAP IGP NO vs Warehouse PABC IGP #)</h2><input type="search" id="reconIgpInp" value="' + esc(reconIgpSearch) + '" placeholder="Search IGP#, GRPO#, GP#, party, date…" style="min-width:260px"></div>' +
+      '<p class="muted" style="margin-top:8px">' + esc(caption) + ' · Showing <strong>' + fmt(list.length) + '</strong> IGPs (<strong>' + fmt(matchedCnt) + '</strong> Matched · <strong>' + fmt(diffCnt) + '</strong> Variance)</p>' +
+      '<p class="muted control">Click any IGP row to inspect its exact SAP GRPO vs Warehouse IGP entries side-by-side.</p>' +
+      '<div class="wrap"><table class="recon-table"><thead>' +
+        '<tr>' +
+          '<th rowspan="2" class="rc-h-key">PABC IGP #</th>' +
+          '<th rowspan="2" class="rc-h-key">Customer (Group)</th>' +
+          '<th rowspan="2" class="rc-h-key">SAP Date</th>' +
+          '<th rowspan="2" class="rc-h-key">WH Date</th>' +
+          '<th colspan="3" class="rc-h-sap">SAP Received (IGP NO)</th>' +
+          '<th colspan="3" class="rc-h-wh">Warehouse Total (Good + Rej + Plastic)</th>' +
+          '<th colspan="3" class="rc-h-diff">Difference (SAP − WH)</th>' +
+          '<th rowspan="2" class="rc-h-stat">Status</th>' +
+        '</tr>' +
+        '<tr>' +
+          '<th class="rc-h-sap-sub">Pallets</th><th class="rc-h-sap-sub">Top Frame</th><th class="rc-h-sap-sub">Layer Pads</th>' +
+          '<th class="rc-h-wh-sub">Pallets</th><th class="rc-h-wh-sub">Top Frame</th><th class="rc-h-wh-sub">Layer Pads</th>' +
+          '<th class="rc-h-diff-sub">Pallets</th><th class="rc-h-diff-sub">Top Frame</th><th class="rc-h-diff-sub">Layer Pads</th>' +
+        '</tr>' +
+      '</thead><tbody>' + bodyHtml + '</tbody><tfoot>' +
+        '<tr><td class="rc-f-key" colspan="4">Grand Total (' + fmt(list.length) + ' IGPs)</td>' +
+          '<td class="rc-sap">' + fmt(listTot[0]) + '</td><td class="rc-sap">' + fmt(listTot[1]) + '</td><td class="rc-sap">' + fmt(listTot[2]) + '</td>' +
+          '<td class="rc-wh">' + fmt(listTot[3]) + '</td><td class="rc-wh">' + fmt(listTot[4]) + '</td><td class="rc-wh">' + fmt(listTot[5]) + '</td>' +
+          '<td class="rc-diff">' + (Math.round(listTotDiff[0])===0 ? '0' : (listTotDiff[0]>0?'+':'')+fmt(listTotDiff[0])) + '</td>' +
+          '<td class="rc-diff">' + (Math.round(listTotDiff[1])===0 ? '0' : (listTotDiff[1]>0?'+':'')+fmt(listTotDiff[1])) + '</td>' +
+          '<td class="rc-diff">' + (Math.round(listTotDiff[2])===0 ? '0' : (listTotDiff[2]>0?'+':'')+fmt(listTotDiff[2])) + '</td>' +
+          '<td class="rc-f-stat">' + (listTotOk ? 'Matched' : 'Variance') + '</td>' +
+        '</tr>' +
+      '</tfoot></table></div></div>';
+
+    $('reconContent').innerHTML = html;
+    const inp = $('reconIgpInp');
+    if (inp) {
+      inp.oninput = e => { reconIgpSearch = e.target.value; renderRecon(); };
+      if (reconIgpSearch) { inp.focus(); inp.setSelectionRange(reconIgpSearch.length, reconIgpSearch.length); }
+    }
+    $('reconContent').querySelectorAll('tr[data-igpidx]').forEach(tr => {
+      tr.onclick = () => {
+        const rec = list[Number(tr.dataset.igpidx)];
+        if (!rec) return;
+        msSet('rg', [rec.group]);
+        reconSearch = rec.igp === '(No IGP)' ? '' : rec.igp;
+        reconView = 'entries';
+        renderRecon();
+      };
+    });
+    scheduleKpiFit($('reconContent'));
+    return;
   }
 
   if (reconView === 'entries') {
@@ -1341,8 +1636,8 @@ function renderRecon() {
         (fSap.length ? fSap.map(e => '<tr><td>' + esc(e.dt) + '</td><td>' + esc(e.g) + '</td><td>' + esc(e.grpo) + '</td><td>' + esc(e.igp) + '</td><td>' + esc(e.cat) + '</td><td>' + esc(e.desc) + '</td><td class="num">' + fmt(e.qty) + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">No matching SAP rows.</td></tr>') +
         '</tbody><tfoot><tr><td colspan="6">Total Actual Qty (all categories)</td><td class="num">' + fmt(sapSum) + '</td></tr></tfoot></table></div></div>' +
         '<div class="wh-pane"><h3>Warehouse Recieving Data (' + fmt(fWh.length) + ' rows)</h3><div class="wrap"><table><thead><tr><th>Receiving Date</th><th>Customer</th><th>IGP#</th><th>GP#</th><th class="num">Pallets</th><th class="num">Top Frame</th><th class="num">Layer Pads</th></tr></thead><tbody>' +
-        (fWh.length ? fWh.map(e => '<tr><td>' + esc(e.dt) + '</td><td>' + esc(e.g) + '</td><td>' + esc(e.igp) + '</td><td>' + esc(e.gp) + '</td><td class="num" title="Good: ' + fmt(e.pR) + ' + Rej: ' + fmt(e.pRej) + '">' + fmt(e.p) + '</td><td class="num" title="Good: ' + fmt(e.tfR) + ' + Rej: ' + fmt(e.tfRej) + '">' + fmt(e.tf) + '</td><td class="num" title="Good: ' + fmt(e.lpR) + ' + Rej: ' + fmt(e.lpRej) + '">' + fmt(e.lp) + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">No matching Warehouse rows.</td></tr>') +
-        '</tbody><tfoot><tr><td colspan="4">Total (Good + Rejected)</td><td class="num">' + fmt(whSums[0]) + '</td><td class="num">' + fmt(whSums[1]) + '</td><td class="num">' + fmt(whSums[2]) + '</td></tr></tfoot></table></div></div>' +
+        (fWh.length ? fWh.map(e => '<tr><td>' + esc(e.dt) + '</td><td>' + esc(e.g) + '</td><td>' + esc(e.igp) + '</td><td>' + esc(e.gp) + '</td><td class="num" title="Good: ' + fmt(e.pR) + ' + Rej: ' + fmt(e.pRej) + '">' + fmt(e.p) + '</td><td class="num" title="Good: ' + fmt(e.tfR) + ' + Rej: ' + fmt(e.tfRej) + '">' + fmt(e.tf) + '</td><td class="num" title="Good: ' + fmt(e.lpR) + ' + Rej: ' + fmt(e.lpRej) + (e.lpPl ? ' + Plastic: ' + fmt(e.lpPl) : '') + '">' + fmt(e.lp) + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">No matching Warehouse rows.</td></tr>') +
+        '</tbody><tfoot><tr><td colspan="4">Total (Good + Rej + Plastic)</td><td class="num">' + fmt(whSums[0]) + '</td><td class="num">' + fmt(whSums[1]) + '</td><td class="num">' + fmt(whSums[2]) + '</td></tr></tfoot></table></div></div>' +
       '</div></div>';
 
     $('reconContent').innerHTML = html;
@@ -1356,6 +1651,7 @@ function renderRecon() {
   }
 
   const list = reconGroupRecords(rows, reconView);
+  const canExpandIgp = reconView === 'month' || reconView === 'party_month';
   const viewTitles = {
     party: 'Party-wise Receiving Reconciliation',
     year: 'Year-wise Receiving Reconciliation',
@@ -1371,36 +1667,45 @@ function renderRecon() {
     party_month: ['Customer (Group)', 'Month']
   }[reconView];
   const hasSub = keyHeaders.length === 2;
+  const colSpan = keyHeaders.length + 10;
   const drillHint = reconView === 'party' ? 'Click any customer row to inspect its Month-wise breakdown.' :
                     reconView === 'year' ? 'Click any year row to inspect its Month-wise breakdown.' :
                     reconView === 'party_year' ? 'Click any row to inspect its Party × Month breakdown.' :
-                    reconView === 'party_month' ? 'Click any row to open side-by-side SAP GRPO vs Warehouse IGP entries for that customer & month.' :
-                    'Click any month row to inspect Party × Month breakdown for that month.';
+                    'Click any row (or ▸) to expand its IGP-wise breakdown inline right below.';
 
   const listTot = list.reduce((acc, r) => reconAdd6(acc, r.v), reconZero6());
   const listTotDiff = reconDiffs(listTot);
   const listTotOk = reconIsMatched(listTot);
 
   const bodyHtml = list.length ? list.map((r, idx) => {
-    const d = reconDiffs(r.v), ok = reconIsMatched(r.v);
-    return '<tr class="rc-click" data-ridx="' + idx + '">' +
-      '<td style="font-weight:650">' + esc(r.label) + '</td>' +
+    const d = reconDiffs(r.v);
+    const expKey = reconView + '|' + r.key;
+    const isOpen = canExpandIgp && reconExpanded.has(expKey);
+    const expBtn = canExpandIgp ? '<button type="button" class="rc-exp-btn' + (isOpen ? ' open' : '') + '" data-exp="' + esc(expKey) + '" aria-expanded="' + String(isOpen) + '" aria-label="Toggle IGP breakdown">' + (isOpen ? '▾' : '▸') + '</button>' : '';
+    let tr = '<tr class="rc-click" data-ridx="' + idx + '">' +
+      '<td style="font-weight:650">' + expBtn + esc(r.label) + '</td>' +
       (hasSub ? '<td>' + esc(r.sub) + '</td>' : '') +
       '<td class="rc-sap">' + fmt(r.v[0]) + '</td><td class="rc-sap">' + fmt(r.v[1]) + '</td><td class="rc-sap">' + fmt(r.v[2]) + '</td>' +
       '<td class="rc-wh">' + fmt(r.v[3]) + '</td><td class="rc-wh">' + fmt(r.v[4]) + '</td><td class="rc-wh">' + fmt(r.v[5]) + '</td>' +
       diffCell(d[0]) + diffCell(d[1]) + diffCell(d[2]) +
-      '<td style="text-align:center"><span class="rc-badge ' + (ok ? 'ok' : 'warn') + '">' + (ok ? 'Matched' : 'Variance') + '</span></td>' +
+      '<td style="text-align:center"><span class="rc-badge ' + r.statusCls + '">' + esc(r.status) + '</span></td>' +
     '</tr>';
-  }).join('') : '<tr><td colspan="' + (keyHeaders.length + 10) + '" class="muted" style="text-align:center;padding:18px">No rows match the current filter selection.</td></tr>';
+    if (isOpen) tr += reconInlineIgpHtml(r, colSpan);
+    return tr;
+  }).join('') : '<tr><td colspan="' + colSpan + '" class="muted" style="text-align:center;padding:18px">No rows match the current filter selection.</td></tr>';
 
-  html += '<div class="card"><h2 class="heading">' + esc(viewTitles[reconView]) + '</h2>' +
-    '<p class="muted">' + esc(caption) + ' &nbsp;|&nbsp; 🟦 SAP (GRPO − GR, excl. Ends) &nbsp; 🟩 Warehouse (Good + Rejected) &nbsp; 🟧 Diff = SAP − WH</p>' +
+  const expControlsHtml = canExpandIgp && list.length
+    ? '<div class="rc-exp-actions"><button type="button" id="rcExpandAll">Expand all IGPs</button><button type="button" id="rcCollapseAll">Collapse all</button></div>'
+    : '';
+
+  html += '<div class="card"><div class="bar"><h2 class="heading" style="margin:0;flex:1">' + esc(viewTitles[reconView]) + '</h2>' + expControlsHtml + '</div>' +
+    '<p class="muted" style="margin-top:8px">' + esc(caption) + ' &nbsp;|&nbsp; 🟦 SAP (GRPO − GR, excl. Ends) &nbsp; 🟩 Warehouse (Good + Rejected + Plastic-Layersheet) &nbsp; 🟧 Diff = SAP − WH</p>' +
     '<p class="muted control">' + esc(drillHint) + '</p>' +
     '<div class="wrap"><table class="recon-table"><thead>' +
       '<tr>' +
         keyHeaders.map(h => '<th rowspan="2" class="rc-h-key">' + esc(h) + '</th>').join('') +
         '<th colspan="3" class="rc-h-sap">SAP Received (Recieved Sheet)</th>' +
-        '<th colspan="3" class="rc-h-wh">Warehouse Total (Good + Rejected)</th>' +
+        '<th colspan="3" class="rc-h-wh">Warehouse Total (Good + Rej + Plastic)</th>' +
         '<th colspan="3" class="rc-h-diff">Difference (SAP − WH)</th>' +
         '<th rowspan="2" class="rc-h-stat">Status</th>' +
       '</tr>' +
@@ -1421,22 +1726,58 @@ function renderRecon() {
     '</tfoot></table></div></div>';
 
   $('reconContent').innerHTML = html;
+  $('rcExpandAll')?.addEventListener('click', () => {
+    for (const r of list) reconExpanded.add(reconView + '|' + r.key);
+    renderRecon();
+  });
+  $('rcCollapseAll')?.addEventListener('click', () => {
+    for (const r of list) reconExpanded.delete(reconView + '|' + r.key);
+    renderRecon();
+  });
   $('reconContent').querySelectorAll('tr[data-ridx]').forEach(tr => {
     tr.onclick = () => {
       const rec = list[Number(tr.dataset.ridx)];
       if (!rec) return;
+      if (canExpandIgp) {
+        const expKey = reconView + '|' + rec.key;
+        if (reconExpanded.has(expKey)) reconExpanded.delete(expKey);
+        else reconExpanded.add(expKey);
+        renderRecon();
+        return;
+      }
       if (reconView === 'party') { msSet('rg', [rec.group]); reconView = 'party_month'; }
       else if (reconView === 'year') { msSet('ry', [rec.year]); reconView = 'month'; }
       else if (reconView === 'party_year') { msSet('rg', [rec.group]); msSet('ry', [rec.year]); reconView = 'party_month'; }
-      else if (reconView === 'month') { msSet('ry', [rec.month.slice(0,4)]); msSet('rm', [String(Number(rec.month.slice(5,7)))]); reconView = 'party_month'; }
-      else if (reconView === 'party_month') { msSet('rg', [rec.group]); msSet('ry', [rec.month.slice(0,4)]); msSet('rm', [String(Number(rec.month.slice(5,7)))]); reconView = 'entries'; }
+      renderRecon();
+    };
+  });
+  $('reconContent').querySelectorAll('tr[data-subigp]').forEach(tr => {
+    tr.onclick = e => {
+      e.stopPropagation();
+      const igp = tr.dataset.subigp, grp = tr.dataset.subgrp, ym = tr.dataset.subym;
+      if (grp) msSet('rg', [grp]);
+      if (ym) { msSet('ry', [ym.slice(0,4)]); msSet('rm', [String(Number(ym.slice(5,7)))]); }
+      reconSearch = igp === '(No IGP)' ? '' : igp;
+      reconView = 'entries';
       renderRecon();
     };
   });
   scheduleKpiFit($('reconContent'));
 }
 
+function reconIgpRowsForExport() {
+  const list = reconIgpRecords(true);
+  const out = [['PABC IGP #','Customer','SAP Date','WH Date','SAP GRPO#','WH GP#','SAP Pallets','SAP Top Frame','SAP Layer Pads','WH Pallets','WH Top Frame','WH Layer Pads','Diff Pallets','Diff Top Frame','Diff Layer Pads','Status']];
+  for (const r of list) {
+    const d = reconDiffs(r.v);
+    out.push([r.igp, r.group, r.sapDate, r.whDate, r.grpoList, r.gpList, r.v[0], r.v[1], r.v[2], r.v[3], r.v[4], r.v[5], d[0], d[1], d[2], r.status]);
+  }
+  const t = list.reduce((a, r) => reconAdd6(a, r.v), reconZero6()), td = reconDiffs(t);
+  out.push(['Grand Total', '', '', '', '', '', t[0], t[1], t[2], t[3], t[4], t[5], td[0], td[1], td[2], reconIsMatched(t) ? 'Matched' : 'Variance']);
+  return out;
+}
 function reconTableRowsForExport(mode) {
+  if (mode === 'igp') return reconIgpRowsForExport();
   const rows = reconFilteredRows();
   const list = reconGroupRecords(rows, mode);
   const keyHeaders = {party:['Customer','Vendor Code'], year:['Year'], month:['Month'], party_year:['Customer','Year'], party_month:['Customer','Month']}[mode];
@@ -1458,7 +1799,8 @@ function reconExcelWorkbook() {
     ['Year-wise', reconTableRowsForExport('year')],
     ['Month-wise', reconTableRowsForExport('month')],
     ['Party x Year', reconTableRowsForExport('party_year')],
-    ['Party x Month', reconTableRowsForExport('party_month')]
+    ['Party x Month', reconTableRowsForExport('party_month')],
+    ['IGP-wise', reconIgpRowsForExport()]
   ];
   const colName = n => { let s = ''; n++; while (n > 0) { let r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
   const styleXml = decl + '<styleSheet xmlns="' + NS + '"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0;[Red]-#,##0;0"/></numFmts><fonts count="3"><font><sz val="11"/><color rgb="FF101827"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF101827"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17365D"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEDF2F7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + ['left','right','top','bottom'].map(s => '<' + s + ' style="thin"><color rgb="FFCBD5E1"/></' + s + '>').join('') + '<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyNumberFormat="1"><alignment horizontal="right"/></xf><xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1"><alignment horizontal="right"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
@@ -1486,7 +1828,6 @@ function reconExcelWorkbook() {
 document.querySelectorAll('#reconViews button').forEach(b => {
   b.onclick = () => { reconView = b.dataset.rview; renderRecon(); };
 });
-$('rStatus')?.addEventListener('change', () => { if (data) renderRecon(); });
 $('reconCutoff')?.addEventListener('change', () => { if (data) renderRecon(); });
 $('reconPrint')?.addEventListener('click', () => window.print());
 $('reconCsv')?.addEventListener('click', () => {
@@ -1511,7 +1852,7 @@ $('reconXlsx')?.addEventListener('click', () => {
 
 /* 4. Audit Tab */
 function renderAudit() {
-  let html = '<div class="audit-rules"><h2 class="heading">Data Audit — Calculation Working</h2><p>Included rows: ' + Object.entries(data.counts).map(([k, v]) => esc(k) + ' ' + fmt(v)).join(' | ') + '</p><h3>Dispatch layer conversion rules</h3><div class="wrap"><table><thead><tr><th>Category</th><th>Pallet / Top Frame divisor</th><th>Layer Pad divisor</th></tr></thead><tbody><tr><td>17 Layers (default)</td><td>9,775</td><td>543</td></tr><tr><td>18 Layers</td><td>10,350</td><td>544.5</td></tr><tr><td>20 Layers</td><td>11,500</td><td>547.61</td></tr></tbody></table></div><p><strong>Dispatch:</strong> Net Dispatch Qty ÷ respective divisor. D Top Frame = D Pallets. Mehran Bottlers (Pvt) Ltd. layer pads = 0. Classification comes from Item Description (17 lay, 18 lay, 20 lay; otherwise 17 Layers).</p><p><strong>Dispatch filters:</strong> after 31-Dec-2023, allowed can Item Groups, customer master match, Starting Date cutoff, and Coke / MBL delivery reference match for designated customer codes.</p><p><strong>Received:</strong> GRPO Qty − GRQty; classify by Item Description into Pallets, Top Frame or Layer Pads. Ends wooden pallet descriptions are excluded. Vendor codes with a shared customer mapping are retained as group-level receipts.</p><p><strong>Warehouse receiving:</strong> matched customer code; rejected quantities taken directly from receiving data. Starting Date cutoff is not applied to this table.</p></div>';
+  let html = '<div class="audit-rules"><h2 class="heading">Data Audit — Calculation Working</h2><p>Included rows: ' + Object.entries(data.counts).map(([k, v]) => esc(k) + ' ' + fmt(v)).join(' | ') + '</p><h3>Dispatch layer conversion rules</h3><div class="wrap"><table><thead><tr><th>Category</th><th>Pallet / Top Frame divisor</th><th>Layer Pad divisor</th></tr></thead><tbody><tr><td>17 Layers (default)</td><td>9,775</td><td>543</td></tr><tr><td>18 Layers</td><td>10,350</td><td>544.5</td></tr><tr><td>20 Layers</td><td>11,500</td><td>547.61</td></tr></tbody></table></div><p><strong>Dispatch:</strong> Net Dispatch Qty ÷ respective divisor. D Top Frame = D Pallets. Mehran Bottlers (Pvt) Ltd. layer pads = 0. Classification comes from Item Description (17 lay, 18 lay, 20 lay; otherwise 17 Layers).</p><p><strong>Dispatch filters:</strong> after 31-Dec-2023, allowed can Item Groups, customer master match, Starting Date cutoff, and Coke / MBL delivery reference match for designated customer codes.</p><p><strong>Received:</strong> GRPO Qty − GRQty; classify by Item Description into Pallets, Top Frame or Layer Pads. All item descriptions containing &ldquo;Ends&rdquo; (wooden or plastic) are excluded. Vendor codes with a shared customer mapping are retained as group-level receipts.</p><p><strong>Warehouse receiving:</strong> matched customer code; rejected quantities taken directly from receiving data. Starting Date cutoff is not applied to this table.</p></div>';
   if (!rawAudit) { $('auditContent').innerHTML = html + '<p class="muted">Detailed working was not included in this shared report. Request an audit-enabled report from the administrator.</p>'; return; }
   const descriptions = {'Dispatch':'Filtered dispatch with layer classification, conversion divisors, delivery references and calculated pallets, top frames and layer pads.','Received':'Filtered GRPO records, net quantity, material classification, party/account attribution and calculated received quantities.','Warehouse receiving':'Matched warehouse receiving and rejected quantities.','Customer and vendor directory':'Customer/vendor/group master and starting dates.','Coke / MBL delivery reference':'Approved SAP delivery numbers used for dispatch filtering.','Combined fact table':'Final transaction-level table used by Summary, Summary 2 and Month wise report.'};
   let tables = Object.entries(rawAudit);
@@ -1746,7 +2087,7 @@ if ($('downloadShareHtml')) $('downloadShareHtml').onclick = () => {
       showOverall: showOverallStatus(), dg: msGet('dg'), dy: msGet('dy'), dm: msGet('dm'),
       my: msGet('my'), mg: msGet('mg'), mc: msGet('mc'),
       rg: msGet('rg'), ry: msGet('ry'), rm: msGet('rm'),
-      rStatus: reconStatusFilter(), reconCutoff: reconUseCutoff(), reconView,
+      rs: rsGet(), reconCutoff: reconUseCutoff(), reconView,
       drill
     }
   };
@@ -1755,7 +2096,7 @@ if ($('downloadShareHtml')) $('downloadShareHtml').onclick = () => {
   docClone.querySelectorAll('script[src]').forEach(s => s.remove());
   docClone.querySelector('#uploadBox')?.remove();
   docClone.querySelector('#shareBox')?.remove();
-  for (const id of ['sy','sm','sg','dg','dy','dm','my','mg','mc','rg','ry','rm']) { const n = docClone.querySelector('#' + id); if (n) { n.innerHTML = ''; n.className = ''; } }
+  for (const id of ['sy','sm','sg','dg','dy','dm','my','mg','mc','rg','ry','rm','rs']) { const n = docClone.querySelector('#' + id); if (n) { n.innerHTML = ''; n.className = ''; } }
   docClone.querySelector('#summaryContent').innerHTML = '';
   docClone.querySelector('#detailContent').innerHTML = '';
   docClone.querySelector('#monthlyContent').innerHTML = '';
@@ -1804,7 +2145,7 @@ if (embedded) {
   if (data.view) {
     $('showOverall').checked = data.view.showOverall !== false;
     for (let k of ['sy','sm','sg','dg','dy','dm','my','mg','rg','ry','rm']) { if (data.view[k] != null) msSet(k, data.view[k]); }
-    if (data.view.rStatus && $('rStatus')) $('rStatus').value = data.view.rStatus;
+    if (Array.isArray(data.view.rs)) rsSet(data.view.rs);
     if (data.view.reconCutoff != null && $('reconCutoff')) $('reconCutoff').checked = data.view.reconCutoff !== false;
     if (data.view.reconView) reconView = data.view.reconView;
     refreshMonthlyCustomers(data.view.mc || []);
@@ -1823,7 +2164,7 @@ document.querySelectorAll('.filters').forEach(panel => {
     if (panel.closest('#summary')) { drill = null; render(); }
     if (panel.closest('#detail')) renderDetail();
     if (panel.closest('#monthly')) { refreshMonthlyCustomers([]); renderMonthly(); }
-    if (panel.closest('#recon')) { if ($('rStatus')) $('rStatus').value = 'all'; reconSearch = ''; renderRecon(); }
+    if (panel.closest('#recon')) { rsSet(reconAllStatuses); reconExpanded = new Set(); reconSearch = ''; reconIgpSearch = ''; renderRecon(); }
   };
   // Exported HTML already contains the button; bind a fresh copy on each load.
   panel.querySelectorAll('.reset-filters').forEach(b => b.remove());
